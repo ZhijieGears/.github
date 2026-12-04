@@ -7,6 +7,8 @@ permissions:
 
 env:
   OASDIFF: github.com/oasdiff/oasdiff@v1.41.0
+  GOLANGCI: github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+  COMMENTCHECK: github.com/ZhijieGears/devkit/go/cmd/commentcheck@v0.1.0
 
 jobs:
   check:
@@ -25,6 +27,12 @@ jobs:
           for m in $(git ls-files '*go.mod'); do (cd "$(dirname "$m")" && go mod tidy && go mod verify >/dev/null); done
           git diff --exit-code -- '*go.mod' '*go.sum' || { echo "::error::run go mod tidy and commit"; exit 1; }
       - run: go vet ./...
+      - name: Lint and format (launchpad docs/quality/checks.md)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/ZhijieGears/.github/main/golangci.yml -o "$RUNNER_TEMP/golangci.yml"
+          for m in $(git ls-files '*go.mod'); do (cd "$(dirname "$m")" && go run "$GOLANGCI" run -c "$RUNNER_TEMP/golangci.yml" ./...); done
+      - name: Comments name their source (launchpad docs/quality/coding.md section 10)
+        run: go run "$COMMENTCHECK" .
       - run: go test -race -count=1 ./...
       - name: Contract has no breaking change without a new major version
         run: |
