@@ -11,12 +11,7 @@ permissions:
   contents: read
 
 env:
-  OASDIFF: github.com/oasdiff/oasdiff@v1.41.0
   GOLANGCI_VERSION: 2.15.0
-  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.10.0
-  GOLICENSES: github.com/google/go-licenses/v2@v2.0.1
-  ALLOWED_LICENSES: MIT,MIT-0,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,Zlib,CC0-1.0,PSF-2.0
-  COMMENTCHECK: github.com/ZhijieGears/devkit/go/cmd/commentcheck@v0.1.1
 
 jobs:
   check:
@@ -24,69 +19,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {fetch-depth: 0}
+      - uses: actions/checkout@v7
+        with: {repository: ZhijieGears/.github, path: .shared}
       - uses: actions/setup-go@v7
         with: {go-version-file: go.mod}
-      - name: What changed
-        id: changed
-        env: {BEFORE: '${{ github.event.before }}'}
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ] || [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            echo "full run"; echo "contract=true" >> "$GITHUB_OUTPUT"; echo "deps=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          files=$(git diff --name-only "$BEFORE" HEAD)
-          if echo "$files" | grep -qE '(^|/)go\.(mod|sum)$'; then deps=true; else deps=false; fi
-          if [ "$deps" = true ] || echo "$files" | grep -qE '^(contract|gen)/'; then contract=true; else contract=false; fi
-          echo "contract=$contract deps=$deps"
-          echo "contract=$contract" >> "$GITHUB_OUTPUT"; echo "deps=$deps" >> "$GITHUB_OUTPUT"
-      - name: Generated code matches the contract
-        if: steps.changed.outputs.contract == 'true'
-        run: |
-          go generate ./gen/...
-          git diff --exit-code -- gen || { echo "::error::gen/ is out of date: run go generate ./gen/... and commit"; exit 1; }
-      - name: Contract has no breaking change without a new major version
-        if: steps.changed.outputs.contract == 'true'
-        run: |
-          last=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
-          if [ -z "$last" ]; then echo "no earlier release"; exit 0; fi
-          git show "$last:contract/openapi.yaml" > "$RUNNER_TEMP/base.yaml"
-          go run "$OASDIFF" breaking "$RUNNER_TEMP/base.yaml" contract/openapi.yaml --fail-on MISSING-VERSION-BUMP --format githubactions
-      - name: Modules are tidy
-        if: steps.changed.outputs.deps == 'true'
-        run: |
-          for m in $(git ls-files '*go.mod'); do (cd "$(dirname "$m")" && go mod tidy && go mod verify >/dev/null); done
-          git diff --exit-code -- '*go.mod' '*go.sum' || { echo "::error::run go mod tidy and commit"; exit 1; }
-      - name: Known vulnerabilities the code reaches (govulncheck)
-        if: steps.changed.outputs.deps == 'true'
-        run: for m in $(git ls-files '*go.mod'); do (cd "$(dirname "$m")" && go run "$GOVULNCHECK" ./...); done
-      - name: Licenses of what ships (launchpad docs/quality/checks.md)
-        if: steps.changed.outputs.deps == 'true'
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/ZhijieGears/.github/main/licenses.txt -o "$RUNNER_TEMP/licenses.txt"
-          ignore=""
-          while read -r mod ver lic; do
-            case "$mod" in ''|'#'*) continue ;; esac
-            have=$(go list -m -f '{{.Version}}' "$mod" 2>/dev/null) || continue
-            [ "$have" = "$ver" ] || { echo "::error::$mod is $have, but licenses.txt checked $ver: check its license again"; exit 1; }
-            case ",$ALLOWED_LICENSES," in *",$lic,"*) ;; *) echo "::error::$mod $ver: $lic is not allowed"; exit 1 ;; esac
-            ignore="$ignore --ignore $mod"
-          done < "$RUNNER_TEMP/licenses.txt"
-          go run "$GOLICENSES" check ./... --allowed_licenses="$ALLOWED_LICENSES" $ignore
-      - name: Lint and format (launchpad docs/quality/checks.md)
+      - name: golangci-lint from its release, checked against the published checksums
         run: |
           base="https://github.com/golangci/golangci-lint/releases/download/v$GOLANGCI_VERSION"
           tgz="golangci-lint-$GOLANGCI_VERSION-linux-amd64.tar.gz"
           cd "$RUNNER_TEMP"
           curl -fsSLO "$base/$tgz" && curl -fsSLO "$base/golangci-lint-$GOLANGCI_VERSION-checksums.txt"
           grep " $tgz\$" "golangci-lint-$GOLANGCI_VERSION-checksums.txt" | sha256sum -c -
-          tar -xzf "$tgz" --strip-components=1 -C "$RUNNER_TEMP" "golangci-lint-$GOLANGCI_VERSION-linux-amd64/golangci-lint"
-          curl -fsSL https://raw.githubusercontent.com/ZhijieGears/.github/main/golangci.yml -o golangci.yml
-          cd "$GITHUB_WORKSPACE"
-          for m in $(git ls-files '*go.mod'); do (cd "$(dirname "$m")" && "$RUNNER_TEMP/golangci-lint" run -c "$RUNNER_TEMP/golangci.yml" ./...); done
-      - name: Comments name their source (launchpad docs/quality/coding.md section 10)
-        run: go run "$COMMENTCHECK" .
-      - name: Tests
-        env: {RACE: "${{ inputs.race && '-race' || '' }}"}
-        run: go test $RACE -count=1 ./...
+          tar -xzf "$tgz" --strip-components=1 "golangci-lint-$GOLANGCI_VERSION-linux-amd64/golangci-lint"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Checks (go-gear-check.sh, the same as locally)
+        env:
+          BEFORE: '${{ github.event.before }}'
+          RACE: "${{ inputs.race && '--race' || '' }}"
+        run: |
+          mv .shared "$RUNNER_TEMP/shared"
+          if [ "$GITHUB_REF_TYPE" = tag ] || [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            scope=--all
+          else
+            scope="--since $BEFORE"
+          fi
+          bash "$RUNNER_TEMP/shared/go-gear-check.sh" $scope $RACE
       - name: Release tag matches the contract version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
