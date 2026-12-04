@@ -23,17 +23,11 @@ jobs:
           [ "$table/$version" = "$ref" ] && [ -n "$table" ] || { echo "::error::tag must be data/<table>/<version>"; exit 1; }
           sources="data/$table/sources"
           [ -f "$sources/sources.json" ] || { echo "::error::$sources/sources.json is missing"; exit 1; }
-          read -r name built _ size _ sha < <(go run ./data/build build "$table" "$sources" dist)
+          read -r name built _ size _ _ < <(go run ./data/build build "$table" "$sources" dist)
           [ "$name" = "$table" ] && [ "$built" = "$version" ] ||
             { echo "::error::the sources give $name $built, the tag says $table $version"; exit 1; }
-          awk -v t="$table" -v v="$version" -v s="$sha" '
-            /^data:/ {d=1; next} d && /^[^ ]/ {d=0}
-            d && /^  - / {f = ($0 ~ "name: " t "([,} ]|$)")}
-            d && !f && $0 ~ "^    name: " t "$" {f=1}
-            f && $0 ~ "version: \"?" v {vv=1}
-            f && $0 ~ "sha256: " s {ss=1}
-            END {exit !(vv && ss)}' gear.yaml ||
-            { echo "::error::gear.yaml must list $table $version with sha256 $sha, the version the tests run with"; exit 1; }
+          go run ./data/build release "$table" "dist/$table.gpk" > release-notes.md ||
+            { echo "::error::gear.yaml must list $table $version as built (size, sha256, license, attribution): the tests run with the listed package"; exit 1; }
           cp "$sources"/* dist/
           (cd dist && sha256sum -- * > SHA256SUMS)
           echo "size=$size" >> "$GITHUB_OUTPUT"
@@ -42,4 +36,4 @@ jobs:
           for m in $(git ls-files '*go.mod' | xargs -n1 dirname); do (cd "$m" && go test -count=1 ./...); done
       - name: Publish
         env: {GH_TOKEN: '${{ github.token }}'}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "Data package built from the archived sources in data/${GITHUB_REF_NAME#data/}; see sources.json for where they come from and when they were retrieved."
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file release-notes.md
