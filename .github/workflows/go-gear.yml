@@ -12,6 +12,7 @@ permissions:
 
 env:
   GOLANGCI_VERSION: 2.15.0
+  GEARCHECK: github.com/ZhijieGears/devkit/go/cmd/gearcheck@v0.3.0
 
 jobs:
   check:
@@ -19,8 +20,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {fetch-depth: 0}
-      - uses: actions/checkout@v7
-        with: {repository: ZhijieGears/.github, path: .shared}
       - uses: actions/setup-go@v7
         with: {go-version-file: go.mod}
       - name: golangci-lint from its release, checked against the published checksums
@@ -32,23 +31,19 @@ jobs:
           grep " $tgz\$" "golangci-lint-$GOLANGCI_VERSION-checksums.txt" | sha256sum -c -
           tar -xzf "$tgz" --strip-components=1 "golangci-lint-$GOLANGCI_VERSION-linux-amd64/golangci-lint"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Checks (go-gear-check.sh, the same as locally)
+      - name: Checks (devkit gearcheck, the same as locally)
         env:
           BEFORE: '${{ github.event.before }}'
-          RACE: "${{ inputs.race && '--race' || '' }}"
+          RACE: "${{ inputs.race && '-race' || '' }}"
         run: |
-          mv .shared "$RUNNER_TEMP/shared"
-          if [ "$GITHUB_REF_TYPE" = tag ] || [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            scope=--all
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            scope="-all -tag $GITHUB_REF_NAME"
+          elif [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            scope=-all
           else
-            scope="--since $BEFORE"
+            scope="-since $BEFORE"
           fi
-          bash "$RUNNER_TEMP/shared/go-gear-check.sh" $scope $RACE
-      - name: Release tag matches the contract version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          want="v$(awk '/^info:/ {i=1; next} i && /^[^ ]/ {exit} i && $1 == "version:" {print $2; exit}' contract/openapi.yaml)"
-          [ "$want" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME but contract info.version gives $want"; exit 1; }
+          go run "$GEARCHECK" $scope $RACE
 
   release:
     needs: check
