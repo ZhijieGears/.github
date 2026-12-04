@@ -9,6 +9,8 @@ env:
   OASDIFF: github.com/oasdiff/oasdiff@v1.41.0
   GOLANGCI: github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
   GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.10.0
+  GOLICENSES: github.com/google/go-licenses/v2@v2.0.1
+  ALLOWED_LICENSES: MIT,MIT-0,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,Zlib,CC0-1.0,PSF-2.0
   COMMENTCHECK: github.com/ZhijieGears/devkit/go/cmd/commentcheck@v0.1.1
 
 jobs:
@@ -36,6 +38,18 @@ jobs:
         run: go run "$COMMENTCHECK" .
       - name: Known vulnerabilities the code reaches (govulncheck)
         run: for m in $(git ls-files '*go.mod'); do (cd "$(dirname "$m")" && go run "$GOVULNCHECK" ./...); done
+      - name: Licenses of what ships (launchpad docs/quality/checks.md)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/ZhijieGears/.github/main/licenses.txt -o "$RUNNER_TEMP/licenses.txt"
+          ignore=""
+          while read -r mod ver lic; do
+            case "$mod" in ''|'#'*) continue ;; esac
+            have=$(go list -m -f '{{.Version}}' "$mod" 2>/dev/null) || continue
+            [ "$have" = "$ver" ] || { echo "::error::$mod is $have, but licenses.txt checked $ver: check its license again"; exit 1; }
+            case ",$ALLOWED_LICENSES," in *",$lic,"*) ;; *) echo "::error::$mod $ver: $lic is not allowed"; exit 1 ;; esac
+            ignore="$ignore --ignore $mod"
+          done < "$RUNNER_TEMP/licenses.txt"
+          go run "$GOLICENSES" check ./... --allowed_licenses="$ALLOWED_LICENSES" $ignore
       - run: go test -race -count=1 ./...
       - name: Contract has no breaking change without a new major version
         run: |
