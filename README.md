@@ -1,12 +1,12 @@
 # ZhijieGears/.github
 
-Shared CI of the Gear repositories.
+Gear 仓库共用的 CI。
 
-| Workflow | For | Does |
+| 工作流 | 给谁 | 做什么 |
 | --- | --- | --- |
-| [`go-gear.yml`](.github/workflows/go-gear.yml) | Go Gears | generated code matches the contract; modules tidy; vet; tests with the race detector; no breaking contract change without a new major version (oasdiff, against the last release); on a `v*` tag: the tag equals the contract's `info.version`, then Linux amd64 and arm64 binaries, the contract, the manifest and checksums are published as a release |
+| [`go-gear.yml`](.github/workflows/go-gear.yml) | Go 的 Gear | 生成的代码与契约一致；模块整洁；vet；带竞态检测跑测试；契约与上一次发布比没有破坏性改动，除非升了主版本（oasdiff）；打 `v*` 标签时：标签与契约的 `info.version` 一致，再把 Linux amd64 与 arm64 的可执行文件、契约、清单与校验和发布到 Release |
 
-Expected layout: `go.mod` at the root, `contract/openapi.yaml`, `gen/` generated from it, `cmd/gear-<name>/`. A Gear calls it with:
+要求的布局：根上有 `go.mod`、`contract/openapi.yaml`，从它生成的 `gen/`，`cmd/gear-<名字>/`。Gear 这样调用：
 
 ```yaml
 on: {push: {branches: [main], tags: ['v*']}, pull_request: {}}
