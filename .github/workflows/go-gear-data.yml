@@ -35,7 +35,7 @@ jobs:
             END {exit !(vv && ss)}' gear.yaml ||
             { echo "::error::gear.yaml must list $table $version with sha256 $sha, the version the tests run with"; exit 1; }
           cp "$sources"/* dist/
-          (cd dist && sha256sum * > SHA256SUMS)
+          (cd dist && sha256sum -- * > SHA256SUMS)
           echo "size=$size" >> "$GITHUB_OUTPUT"
       - name: Tests with this package
         run: |
