@@ -1,0 +1,45 @@
+name: go-gear-data
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: startsWith(github.ref, 'refs/tags/data/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: {go-version-file: go.mod}
+      - name: Build the package from the archived sources
+        id: build
+        run: |
+          ref=${GITHUB_REF_NAME#data/}
+          table=${ref%/*} version=${ref##*/}
+          [ "$table/$version" = "$ref" ] && [ -n "$table" ] || { echo "::error::tag must be data/<table>/<version>"; exit 1; }
+          sources="data/$table/sources"
+          [ -f "$sources/sources.json" ] || { echo "::error::$sources/sources.json is missing"; exit 1; }
+          read -r name built _ size _ sha < <(go run ./data/build build "$table" "$sources" dist)
+          [ "$name" = "$table" ] && [ "$built" = "$version" ] ||
+            { echo "::error::the sources give $name $built, the tag says $table $version"; exit 1; }
+          awk -v t="$table" -v v="$version" -v s="$sha" '
+            /^data:/ {d=1; next} d && /^[^ ]/ {d=0}
+            d && /^  - / {f = ($0 ~ "name: " t "([,} ]|$)")}
+            d && !f && $0 ~ "^    name: " t "$" {f=1}
+            f && $0 ~ "version: \"?" v {vv=1}
+            f && $0 ~ "sha256: " s {ss=1}
+            END {exit !(vv && ss)}' gear.yaml ||
+            { echo "::error::gear.yaml must list $table $version with sha256 $sha, the version the tests run with"; exit 1; }
+          cp "$sources"/* dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+      - name: Tests with this package
+        run: |
+          for m in $(git ls-files '*go.mod' | xargs -n1 dirname); do (cd "$m" && go test -count=1 ./...); done
+      - name: Publish
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "Data package built from the archived sources in data/${GITHUB_REF_NAME#data/}; see sources.json for where they come from and when they were retrieved."
