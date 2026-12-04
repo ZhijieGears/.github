@@ -12,7 +12,7 @@ permissions:
 
 env:
   GOLANGCI_VERSION: 2.15.0
-  GEARCHECK: github.com/ZhijieGears/devkit/go/cmd/gearcheck@v0.6.0
+  GEARCHECK: github.com/ZhijieGears/devkit/go/cmd/gearcheck@v0.7.0
 
 jobs:
   check:
