@@ -25,6 +25,7 @@ done
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf '::error::%s\n' "$*"; exit 1; }
 modules() { git ls-files '*go.mod' | xargs -n1 dirname; }
+digest() { git ls-files -co --exclude-standard -- "$@" | sort | xargs -r -d '\n' sha256sum | sha256sum; }
 
 contract=true deps=true
 if [ "$mode" != all ]; then
@@ -43,8 +44,9 @@ echo "contract steps: $contract; dependency steps: $deps"
 
 if [ "$contract" = true ]; then
   step "generated code matches the contract"
+  before=$(digest gen)
   go generate ./gen/...
-  git diff --exit-code -- gen >/dev/null || fail "gen/ is out of date: run go generate ./gen/... and commit"
+  [ "$(digest gen)" = "$before" ] || fail "gen/ was out of date: go generate ./gen/... has rewritten it; commit the result"
   step "no breaking contract change without a new major version (oasdiff)"
   last=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
   if [ -n "$last" ]; then
@@ -59,8 +61,9 @@ fi
 
 if [ "$deps" = true ]; then
   step "modules are tidy"
+  before=$(digest '*go.mod' '*go.sum')
   for m in $(modules); do (cd "$m" && go mod tidy && go mod verify >/dev/null); done
-  git diff --exit-code -- '*go.mod' '*go.sum' >/dev/null || fail "run go mod tidy and commit"
+  [ "$(digest '*go.mod' '*go.sum')" = "$before" ] || fail "modules were not tidy: go mod tidy has rewritten them; commit the result"
   step "known vulnerabilities the code reaches (govulncheck)"
   for m in $(modules); do (cd "$m" && go run "$GOVULNCHECK" ./...); done
   step "licenses of what ships (go-licenses; hand-checked modules in licenses.txt)"
