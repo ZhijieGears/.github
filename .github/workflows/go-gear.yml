@@ -1,10 +1,3 @@
-# Checks and releases a Go Gear. A Gear repository calls it from its own workflow:
-#
-#   on: {push: {branches: [main], tags: ['v*']}, pull_request: {}}
-#   jobs: {gear: {uses: ZhijieGears/.github/.github/workflows/go-gear.yml@main, permissions: {contents: write}}}
-#
-# Layout it expects (launchpad docs/platform/gears.md section 2): go.mod at the
-# root, contract/openapi.yaml, gen/ generated from it, cmd/gear-<name>/.
 name: go-gear
 on:
   workflow_call: {}
@@ -35,7 +28,6 @@ jobs:
       - run: go test -race -count=1 ./...
       - name: Contract has no breaking change without a new major version
         run: |
-          # The last release before this commit (a release tag on this commit is the one being made).
           last=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
           if [ -z "$last" ]; then echo "no earlier release"; exit 0; fi
           git show "$last:contract/openapi.yaml" > "$RUNNER_TEMP/base.yaml"
