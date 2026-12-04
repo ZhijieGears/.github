@@ -1,7 +1,7 @@
 version: "2"
 linters:
   default: none
-  enable: [errcheck, errorlint, govet, staticcheck, gosec, revive, forcetypeassert, nolintlint]
+  enable: [errcheck, errorlint, govet, staticcheck, gosec, revive, forcetypeassert, nolintlint, exhaustive, gochecksumtype]
   settings:
     revive:
       rules:
