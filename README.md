@@ -17,7 +17,7 @@ jobs: {gear: {uses: ZhijieGears/.github/.github/workflows/go-gear.yml@main, perm
 `go-gear-data.yml` 发布 Gear 自己的数据包（launchpad `docs/platform/gears.md` 3.3 节，格式与构建程序在 gearkit 的 `go/datapack`）。打标签 `data/<表>/<版本>` 时：
 
 1. 用 `go run ./data/build build <表> data/<表>/sources dist` 从提交里存档的来源构建，不联网；构建出的版本要与标签一致。
-2. `go run ./data/build release <表> dist/<表>.gpk` 核对 `gear.yaml` 的 `data:` 列的正是构建出的这一份（版本、大小、sha256、许可、署名）：测试按清单取数据包，这样测的就是要发布的这一份（构建时已放进缓存）；它印出的署名、许可与来源就是 Release 的说明，许可要求的署名由此随 Release 发出。
+2. `go run ./data/build release <表> dist/<表>.gpk` 核对 `gear.yaml` 的 `data:` 列的正是构建出的这一份（版本、大小、sha256、许可、署名）；构建时包已放进缓存，按清单取数据包的测试（`datapack.Install`）测的就是要发布的这一份；它印出的署名、许可与来源就是 Release 的说明，许可要求的署名由此随 Release 发出。
 3. 跑每个 Go 模块的测试。
 4. 把 `.gpk`、`sources.json`、来源原文与校验和发布到这个标签的 Release。
 
