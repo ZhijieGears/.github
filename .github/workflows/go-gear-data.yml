@@ -15,6 +15,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with: {go-version-file: go.mod}
+      # A data build may expand a pinned Python library into tables (calendar's vacanza/holidays), run as python3 -I.
+      - uses: actions/setup-python@v7
+        with: {python-version: '3.15'}
       - name: Build the packages from the archived sources, or the raw file from its pinned inputs
         run: |
           ref=${GITHUB_REF_NAME#data/}
