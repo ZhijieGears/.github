@@ -47,6 +47,28 @@ jobs:
             tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$sources" -cf - . | gzip -n > "dist/$table-sources.tar.gz"
           fi
           (cd dist && sha256sum -- * > SHA256SUMS)
+      - name: Build the other tables gear.yaml lists that are not released yet
+        # Several new tables may be added in one commit and released one tag at a time; the tests of the first tag
+        # need the others, so they are built from their archived sources too (into the package cache the tests read)
+        # and only the tagged table is published.
+        run: |
+          grep -oE 'releases/download/data/[^/]+/[^/]+/[^/ "]+' gear.yaml | sort -u | while read -r path; do
+            url="https://github.com/$GITHUB_REPOSITORY/$path"
+            curl -sfIL -o /dev/null "$url" && continue
+            IFS=/ read -r _ _ _ table _ _ <<< "$path"
+            [ "data/$table" = "${RELEASE%/*}" ] && continue
+            echo "$table"
+          done | sort -u > unreleased.txt
+          while read -r table; do
+            sources="data/$table/sources"
+            mkdir -p "others/$table"
+            if [ -f "$sources/sources.json" ]; then
+              go run ./data/build build "$table" "$sources" "others/$table" > /dev/null
+            else
+              go run ./data/build build "$table" "others/$table" > /dev/null
+            fi || { echo "::error::$table is listed in gear.yaml, not released, and does not build from its archived sources"; exit 1; }
+            echo "built unreleased $table for the tests"
+          done < unreleased.txt
       - name: Tests with these packages
         run: |
           for m in $(git ls-files '*go.mod' | xargs -n1 dirname); do (cd "$m" && go test -count=1 ./...); done
