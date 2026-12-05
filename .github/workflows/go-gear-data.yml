@@ -15,24 +15,30 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with: {go-version-file: go.mod}
-      - name: Build the packages from the archived sources
+      - name: Build the packages from the archived sources, or the raw file from its pinned inputs
         run: |
           ref=${GITHUB_REF_NAME#data/}
           table=${ref%/*} version=${ref##*/}
           [ "$table/$version" = "$ref" ] && [ -n "$table" ] || { echo "::error::tag must be data/<table>/<version>"; exit 1; }
           sources="data/$table/sources"
-          [ -f "$sources/sources.json" ] || { echo "::error::$sources/sources.json is missing"; exit 1; }
-          go run ./data/build build "$table" "$sources" dist > built.txt
+          if [ -f "$sources/sources.json" ]; then
+            go run ./data/build build "$table" "$sources" dist > built.txt
+          else
+            go run ./data/build build "$table" dist > built.txt ||
+              { echo "::error::no $sources/sources.json, so $table was built as a raw file its recipe pins (build.Recipe.File), and that failed"; exit 1; }
+          fi
           [ -s built.txt ] || { echo "::error::the build gave no package"; exit 1; }
           while read -r name built _; do
             case "$name" in "$table" | "$table"-country-* | "$table"-lang-* | "$table"-common) ;; *) false ;; esac &&
-              [ "$built" = "$version" ] || { echo "::error::the sources give $name $built, the tag says $table $version"; exit 1; }
+              [ "$built" = "$version" ] || { echo "::error::the build gives $name $built, the tag says $table $version"; exit 1; }
           done < built.txt
           if [ -f "dist/$table.gpk" ]; then packages="dist/$table.gpk"; else packages=dist; fi
           go run ./data/build release "$table" "$packages" > release-notes.md ||
-            { echo "::error::gear.yaml must list every package of $table $version as built (size, sha256, license, attribution): the tests run with the listed packages"; exit 1; }
-          cp "$sources/sources.json" "dist/$table-sources.json"
-          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$sources" -cf - . | gzip -n > "dist/$table-sources.tar.gz"
+            { echo "::error::gear.yaml must list every package or file of $table $version as built (size, sha256, license, attribution): the tests run with the listed ones"; exit 1; }
+          if [ -f "$sources/sources.json" ]; then
+            cp "$sources/sources.json" "dist/$table-sources.json"
+            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$sources" -cf - . | gzip -n > "dist/$table-sources.tar.gz"
+          fi
           (cd dist && sha256sum -- * > SHA256SUMS)
       - name: Tests with these packages
         run: |
