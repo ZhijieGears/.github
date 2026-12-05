@@ -19,10 +19,14 @@ jobs:
       - uses: actions/setup-python@v7
         with: {python-version: '3.15'}
       - name: Build the packages from the archived sources, or the raw file from its pinned inputs
+        # data/<table>/<version> publishes a new release; data/<table>/<version>/<n> (n from 2) adds packages built
+        # from the same sources to that release, e.g. after splitting a table by country or language the same day.
         run: |
-          ref=${GITHUB_REF_NAME#data/}
-          table=${ref%/*} version=${ref##*/}
-          [ "$table/$version" = "$ref" ] && [ -n "$table" ] || { echo "::error::tag must be data/<table>/<version>"; exit 1; }
+          IFS=/ read -r table version seq extra <<< "${GITHUB_REF_NAME#data/}"
+          [ -n "$table" ] && [ -n "$version" ] && [ -z "$extra" ] && [[ -z "$seq" || "$seq" =~ ^([2-9]|[1-9][0-9]+)$ ]] ||
+            { echo "::error::tag must be data/<table>/<version>, or data/<table>/<version>/<n> with n from 2 to add to that release"; exit 1; }
+          echo "RELEASE=data/$table/$version" >> "$GITHUB_ENV"
+          echo "SEQ=$seq" >> "$GITHUB_ENV"
           sources="data/$table/sources"
           if [ -f "$sources/sources.json" ]; then
             go run ./data/build build "$table" "$sources" dist > built.txt
@@ -51,16 +55,14 @@ jobs:
         # GitHub allows at most 80 content-creating requests a minute and 500 an hour, and on a secondary rate
         # limit asks to wait Retry-After seconds, else until x-ratelimit-reset when x-ratelimit-remaining is 0,
         # else at least a minute (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+        # Adding to a release never changes an asset already there: Gear versions that list it fetch it by sha256.
         run: |
-          assets=(dist/*)
-          [ "${#assets[@]}" -lt 500 ] || { echo "::error::${#assets[@]} assets: one tag uploads fewer than 500 (GitHub's hourly limit)"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md
-          upload=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .upload_url)
-          upload=${upload%%\{*}
-          for f in "${assets[@]}"; do
+          upload_asset() {
+            local f=$1 out status wait attempt
             for attempt in 1 2 3 4 5; do
               if out=$(gh api -i --method POST -H "Content-Type: application/octet-stream" --input "$f" "$upload?name=$(basename "$f")" 2>&1); then
-                break
+                sleep 1
+                return
               fi
               status=$(printf '%s\n' "$out" | awk 'NR == 1 {print $2}')
               header() { printf '%s\n' "$out" | tr -d '\r' | awk -v h="$1:" 'tolower($1) == h {print $2; exit}'; }
@@ -72,5 +74,41 @@ jobs:
               echo "rate limited on $f, waiting $wait s"
               sleep "$wait"
             done
-            sleep 1
+          }
+          if [ -z "$SEQ" ]; then
+            ! gh release view "$RELEASE" > /dev/null 2>&1 ||
+              { echo "::error::$RELEASE is released: tag $RELEASE/2 to add packages built from the same sources"; exit 1; }
+            assets=(dist/*)
+            [ "${#assets[@]}" -lt 500 ] || { echo "::error::${#assets[@]} assets: one tag uploads fewer than 500 (GitHub's hourly limit)"; exit 1; }
+            gh release create "$RELEASE" --verify-tag --title "$RELEASE" --notes-file release-notes.md
+            upload=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE" --jq .upload_url)
+            upload=${upload%%\{*}
+            for f in "${assets[@]}"; do upload_asset "$f"; done
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE" > release.json ||
+            { echo "::error::no release $RELEASE to add to: tag $RELEASE first"; exit 1; }
+          new=()
+          for f in dist/*; do
+            name=$(basename "$f")
+            [ "$name" = SHA256SUMS ] && continue
+            released=$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .digest' release.json)
+            if [ -n "$released" ]; then
+              [ "$released" = "sha256:$(sha256sum < "$f" | cut -d' ' -f1)" ] ||
+                { echo "::error::$name is released in $RELEASE with other bytes ($released): changed content is a new version"; exit 1; }
+            else
+              new+=("$f")
+            fi
           done
+          [ "${#new[@]}" -gt 0 ] || { echo "::error::every package built is already in $RELEASE"; exit 1; }
+          [ "${#new[@]}" -lt 500 ] || { echo "::error::${#new[@]} assets: one tag uploads fewer than 500 (GitHub's hourly limit)"; exit 1; }
+          gh release download "$RELEASE" -p SHA256SUMS -O released-sums.txt
+          mkdir sums && cp released-sums.txt sums/SHA256SUMS
+          for f in "${new[@]}"; do awk -v n="$(basename "$f")" '$2 == n' dist/SHA256SUMS >> sums/SHA256SUMS; done
+          upload=$(jq -r .upload_url release.json)
+          upload=${upload%%\{*}
+          for f in "${new[@]}"; do upload_asset "$f"; done
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$(jq -r '.assets[] | select(.name == "SHA256SUMS") | .id' release.json)"
+          upload_asset sums/SHA256SUMS
+          { jq -r .body release.json; printf '\n\n## Added by %s (%s)\n\n' "$GITHUB_REF_NAME" "$GITHUB_SHA"; cat release-notes.md; } > notes.md
+          gh release edit "$RELEASE" --notes-file notes.md
