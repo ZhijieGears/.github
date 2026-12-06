@@ -19,15 +19,18 @@ jobs:
       - uses: actions/setup-python@v7
         with: {python-version: '3.15'}
       - name: Build the packages from the archived sources, or the raw file from its pinned inputs
-        # data/<table>/<version> publishes a new release; data/<table>/<version>/<n> (n from 2) adds packages built
-        # from the same sources to that release, e.g. after splitting a table by country or language the same day.
+        # data/<table>/<version> publishes a new release; data/<table>/<version>+<n> (n from 2) adds packages built
+        # from the same sources to that release, e.g. after splitting a table by country or language the same day
+        # (not /<n>: git refuses a tag that is also a directory of tags).
         # A version is the latest retrieval date, or <date>.<n> (n from 2) when that date is released and the sources
-        # changed the same day: data/t/2026.12.06.2 is a new release, data/t/2026.12.06/2 adds to 2026.12.06. The
+        # changed the same day: data/t/2026.12.06.2 is a new release, data/t/2026.12.06+2 adds to 2026.12.06. The
         # builder takes a <date>.<n> version as its last argument (gearkit go/v0.4.3); a plain date it gives itself.
         run: |
-          IFS=/ read -r table version seq extra <<< "${GITHUB_REF_NAME#data/}"
-          [ -n "$table" ] && [ -n "$version" ] && [ -z "$extra" ] && [[ -z "$seq" || "$seq" =~ ^([2-9]|[1-9][0-9]+)$ ]] ||
-            { echo "::error::tag must be data/<table>/<version>, or data/<table>/<version>/<n> with n from 2 to add to that release"; exit 1; }
+          IFS=/ read -r table full extra <<< "${GITHUB_REF_NAME#data/}"
+          version=${full%%+*}
+          seq=; [ "$full" != "$version" ] && seq=${full#*+}
+          [ -n "$table" ] && [ -n "$version" ] && [ -z "$extra" ] && [[ "$full" == "$version" || "$seq" =~ ^([2-9]|[1-9][0-9]+)$ ]] ||
+            { echo "::error::tag must be data/<table>/<version>, or data/<table>/<version>+<n> with n from 2 to add to that release"; exit 1; }
           echo "RELEASE=data/$table/$version" >> "$GITHUB_ENV"
           echo "SEQ=$seq" >> "$GITHUB_ENV"
           sources="data/$table/sources"
@@ -106,7 +109,7 @@ jobs:
           }
           if [ -z "$SEQ" ]; then
             ! gh release view "$RELEASE" > /dev/null 2>&1 ||
-              { echo "::error::$RELEASE is released: tag $RELEASE/2 to add packages built from the same sources"; exit 1; }
+              { echo "::error::$RELEASE is released: tag $RELEASE+2 to add packages built from the same sources"; exit 1; }
             assets=(dist/*)
             [ "${#assets[@]}" -lt 500 ] || { echo "::error::${#assets[@]} assets: one tag uploads fewer than 500 (GitHub's hourly limit)"; exit 1; }
             gh release create "$RELEASE" --verify-tag --title "$RELEASE" --notes-file release-notes.md
