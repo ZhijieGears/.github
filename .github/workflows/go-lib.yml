@@ -1,0 +1,49 @@
+name: go-lib
+on:
+  workflow_call:
+    inputs:
+      self:
+        description: Build gearcheck from the repository's own go/cmd/gearcheck (devkit) instead of the pinned release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  GOLANGCI_VERSION: 2.15.0
+  GEARCHECK: github.com/ZhijieGears/devkit/go/cmd/gearcheck@v0.13.0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - uses: actions/setup-go@v7
+        with: {go-version-file: go/go.mod}
+      - name: golangci-lint from its release, checked against the published checksums
+        run: |
+          base="https://github.com/golangci/golangci-lint/releases/download/v$GOLANGCI_VERSION"
+          tgz="golangci-lint-$GOLANGCI_VERSION-linux-amd64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$tgz" && curl -fsSLO "$base/golangci-lint-$GOLANGCI_VERSION-checksums.txt"
+          grep " $tgz\$" "golangci-lint-$GOLANGCI_VERSION-checksums.txt" | sha256sum -c -
+          tar -xzf "$tgz" --strip-components=1 "golangci-lint-$GOLANGCI_VERSION-linux-amd64/golangci-lint"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Checks (devkit gearcheck, the same as locally)
+        env:
+          BEFORE: '${{ github.event.before }}'
+          SELF: '${{ inputs.self }}'
+        run: |
+          if [ "$SELF" = true ]; then
+            go -C go build -o "$RUNNER_TEMP/gearcheck" ./cmd/gearcheck
+          else
+            GOBIN="$RUNNER_TEMP" go install "$GEARCHECK"
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] || [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            scope=-all
+          else
+            scope="-since $BEFORE"
+          fi
+          "$RUNNER_TEMP/gearcheck" $scope
