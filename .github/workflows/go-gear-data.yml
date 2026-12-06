@@ -21,6 +21,9 @@ jobs:
       - name: Build the packages from the archived sources, or the raw file from its pinned inputs
         # data/<table>/<version> publishes a new release; data/<table>/<version>/<n> (n from 2) adds packages built
         # from the same sources to that release, e.g. after splitting a table by country or language the same day.
+        # A version is the latest retrieval date, or <date>.<n> (n from 2) when that date is released and the sources
+        # changed the same day: data/t/2026.12.06.2 is a new release, data/t/2026.12.06/2 adds to 2026.12.06. The
+        # builder takes a <date>.<n> version as its last argument (gearkit go/v0.4.3); a plain date it gives itself.
         run: |
           IFS=/ read -r table version seq extra <<< "${GITHUB_REF_NAME#data/}"
           [ -n "$table" ] && [ -n "$version" ] && [ -z "$extra" ] && [[ -z "$seq" || "$seq" =~ ^([2-9]|[1-9][0-9]+)$ ]] ||
@@ -28,8 +31,10 @@ jobs:
           echo "RELEASE=data/$table/$version" >> "$GITHUB_ENV"
           echo "SEQ=$seq" >> "$GITHUB_ENV"
           sources="data/$table/sources"
+          sameday=()
+          [[ "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.([2-9]|[1-9][0-9]+)$ ]] && sameday=("$version")
           if [ -f "$sources/sources.json" ]; then
-            go run ./data/build build "$table" "$sources" dist > built.txt
+            go run ./data/build build "$table" "$sources" dist "${sameday[@]}" > built.txt
           else
             go run ./data/build build "$table" dist > built.txt ||
               { echo "::error::no $sources/sources.json, so $table was built as a raw file its recipe pins (build.Recipe.File), and that failed"; exit 1; }
@@ -55,15 +60,17 @@ jobs:
           grep -oE 'releases/download/data/[^/]+/[^/]+/[^/ "]+' gear.yaml | sort -u | while read -r path; do
             url="https://github.com/$GITHUB_REPOSITORY/$path"
             curl -sfIL -o /dev/null "$url" && continue
-            IFS=/ read -r _ _ _ table _ _ <<< "$path"
+            IFS=/ read -r _ _ _ table version _ <<< "$path"
             [ "data/$table" = "${RELEASE%/*}" ] && continue
-            echo "$table"
+            echo "$table $version"
           done | sort -u > unreleased.txt
-          while read -r table; do
+          while read -r table version; do
             sources="data/$table/sources"
             mkdir -p "others/$table"
+            sameday=()
+            [[ "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.([2-9]|[1-9][0-9]+)$ ]] && sameday=("$version")
             if [ -f "$sources/sources.json" ]; then
-              go run ./data/build build "$table" "$sources" "others/$table" > /dev/null
+              go run ./data/build build "$table" "$sources" "others/$table" "${sameday[@]}" > /dev/null
             else
               go run ./data/build build "$table" "others/$table" > /dev/null
             fi || { echo "::error::$table is listed in gear.yaml, not released, and does not build from its archived sources"; exit 1; }
