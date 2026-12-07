@@ -6,6 +6,10 @@ on:
         description: Run the tests with the race detector; for Gears with concurrent code
         type: boolean
         default: false
+      apt-packages:
+        description: Ubuntu packages to install before the checks, space-separated; for the C libraries a build tag in gear.yaml build_tags needs
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -31,6 +35,13 @@ jobs:
           grep " $tgz\$" "golangci-lint-$GOLANGCI_VERSION-checksums.txt" | sha256sum -c -
           tar -xzf "$tgz" --strip-components=1 "golangci-lint-$GOLANGCI_VERSION-linux-amd64/golangci-lint"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Packages the build tags need
+        if: inputs.apt-packages != ''
+        env:
+          PACKAGES: '${{ inputs.apt-packages }}'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends $PACKAGES
       - name: Checks (devkit gearcheck, the same as locally)
         env:
           BEFORE: '${{ github.event.before }}'
