@@ -16,7 +16,7 @@ permissions:
 
 env:
   GOLANGCI_VERSION: 2.15.0
-  GEARCHECK: github.com/ZhijieGears/devkit/go/cmd/gearcheck@v0.16.2
+  GEARCHECK: github.com/ZhijieGears/devkit/go/cmd/gearcheck@v0.17.0
 
 jobs:
   check:
@@ -44,6 +44,8 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends $PACKAGES
       - name: Checks (devkit gearcheck, the same as locally)
         env:
+          # setup-go v7 sets local, with which go run refuses a gearcheck that needs a newer Go than the Gear's go.mod.
+          GOTOOLCHAIN: auto
           BEFORE: '${{ github.event.before }}'
           RACE: "${{ inputs.race && '-race' || '' }}"
         run: |
